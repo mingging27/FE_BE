@@ -38,7 +38,7 @@ def login_view(request):
     if form.is_valid():
         login(request, form.user_cache)
         return redirect('cal:home')
-    return render(request, 'accounts/login.html', {'form' : form})
+    return render(request, 'accounts/login.html', {'form' : form, 'login_failed': True})
 
 # 로그아웃
 def logout_view(request):
@@ -46,10 +46,12 @@ def logout_view(request):
         logout(request)
     return redirect('accounts:index')
 
+@login_required
 # 마이페이지
 def mypage(request):
     return render(request, 'accounts/mypage.html')
 
+@login_required
 # 나의 정보 수정
 def myinfo_update(request):
     info = request.user
@@ -79,12 +81,15 @@ def gearing(request, id):
 
     searched = False
     searched_user = None
+    already_linked = False
 
     if 'gear_id' in request.GET:
         searched = True
         gear_id = request.GET.get('gear_id')
         try:
             searched_user = User.objects.get(username=gear_id)
+            if user.followings.filter(id=searched_user.id).exists():
+                already_linked = True
         except User.DoesNotExist:
             searched_user = None
 
@@ -92,7 +97,8 @@ def gearing(request, id):
         'follow_requests': follow_requests,
         'followers': followers,
         'searched': searched,
-        'searched_user': searched_user
+        'searched_user': searched_user,
+        'already_linked': already_linked
     })
 
 
@@ -106,6 +112,13 @@ def link_account(request, user_id):
         if from_user == to_user:
             return JsonResponse(
                 {"message": "자신에게 친구 신청을 할 수 없습니다."},
+                status=400,
+                json_dumps_params={'ensure_ascii': False}
+            )
+
+        if from_user.followings.filter(id=to_user.id).exists():
+            return JsonResponse(
+                {"message": "이미 연동된 계정입니다."},
                 status=400,
                 json_dumps_params={'ensure_ascii': False}
             )
@@ -223,15 +236,19 @@ def unfollow(request, user_id):
     current_user = request.user
     user_to_unfollow = get_object_or_404(User, id=user_id)
 
+    Follow.objects.filter(from_user=current_user, to_user=user_to_unfollow).delete()
+    Follow.objects.filter(from_user=user_to_unfollow, to_user=current_user).delete()
+
     if user_to_unfollow in current_user.followings.all():
         current_user.followings.remove(user_to_unfollow)
-        return redirect('accounts:gearing', id=current_user.id)
-    else:
-        return JsonResponse(
-            {"message": "이미 처리된 요청입니다."},
-            status=400,
-            json_dumps_params={'ensure_ascii': False}
-        )
+    if current_user in user_to_unfollow.followings.all():
+        user_to_unfollow.followings.remove(current_user)
+
+    return redirect('accounts:gearing', id=current_user.id) if user_to_unfollow in current_user.followings.all() else JsonResponse(
+        {"message": "연동 계정을 삭제했습니다."},
+        status=400,
+        json_dumps_params={'ensure_ascii': False}
+    )
 
 #알람
 @login_required
